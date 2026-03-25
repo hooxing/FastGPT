@@ -188,5 +188,9 @@
   "website_info": "Website Information",
   "yuque_dataset": "Yuque Knowledge Base",
   "yuque_dataset_config": "Configure Yuque Knowledge Base",
-  "yuque_dataset_desc": "Build knowledge base using Yuque documents by configuring document permissions, documents will not be stored twice"
+  "yuque_dataset_desc": "Build knowledge base using Yuque documents by configuring document permissions, documents will not be stored twice",
+  "confirm_to_rebuild_full_text_tip": "Rebuild the full-text index for this knowledge base?\nThis will regenerate full-text search indexes for all data in the knowledge base and is mainly used to repair full-text retrieval issues.",
+  "rebuild_full_text_index": "Rebuild Full-Text Index",
+  "rebuild_full_text_index_tip": "Use this when full-text retrieval for the knowledge base is abnormal.",
+  "rebuild_full_text_start_tip": "Full-text index rebuild started"
 }

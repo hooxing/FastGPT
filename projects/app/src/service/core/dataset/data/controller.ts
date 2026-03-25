@@ -14,7 +14,7 @@ import {
 } from '@fastgpt/global/core/dataset/type';
 import { getEmbeddingModel } from '@fastgpt/service/core/ai/model';
 import { mongoSessionRun } from '@fastgpt/service/common/mongo/sessionRun';
-import { type ClientSession } from '@fastgpt/service/common/mongo';
+import { type AnyBulkWriteOperation, type ClientSession, Types } from '@fastgpt/service/common/mongo';
 import { MongoDatasetDataText } from '@fastgpt/service/core/dataset/data/dataTextSchema';
 import { DatasetDataIndexTypeEnum } from '@fastgpt/global/core/dataset/data/constants';
 import { countPromptTokens } from '@fastgpt/service/common/string/tiktoken';
@@ -22,6 +22,8 @@ import { isS3ObjectKey } from '@fastgpt/service/common/s3/utils';
 import { text2Chunks } from '@fastgpt/service/worker/function';
 import { getS3DatasetSource } from '@fastgpt/service/common/s3/sources/dataset';
 import { removeS3TTL } from '@fastgpt/service/common/s3/utils';
+import { addLog } from '@fastgpt/service/common/system/log';
+import type { DatasetDataTextSchemaType } from '@fastgpt/global/core/dataset/type';
 
 const formatIndexes = async ({
   indexes = [],
@@ -106,7 +108,7 @@ const formatIndexes = async ({
     }
   });
 
-  // 其他索引不能与默认索引相同，且不能自己有重复
+  // 闁稿繑婀圭划顒傛閵忕姷绌垮☉鎾崇Х閸忔ɑ绋夋惔銊у笡閻犱降鍊楅崒銊ヮ嚕閺囩姵绁查柛姘焿缁辨繃绋夐弬鍓х憹闁煎啿鈧喎娈扮€规瓕椴稿﹢渚€鏌屽鍜佹Щ
   indexes = indexes.filter(
     (item, index, self) =>
       item.type !== DatasetDataIndexTypeEnum.default &&
@@ -158,6 +160,181 @@ const formatIndexes = async ({
 
   return prefixIndexes;
 };
+
+const getDatasetDataTextToken = ({ q, a = '' }: { q: string; a?: string }) =>
+  jiebaSplit({ text: `${q}\n${a}`.trim() });
+
+const getDatasetDataTextUpsertOperation = async ({
+  teamId,
+  datasetId,
+  collectionId,
+  dataId,
+  q,
+  a
+}: {
+  teamId: string;
+  datasetId: string;
+  collectionId: string;
+  dataId: string;
+  q: string;
+  a?: string;
+}): Promise<AnyBulkWriteOperation<DatasetDataTextSchemaType>> => ({
+  updateOne: {
+    filter: {
+      dataId
+    },
+    update: {
+      $set: {
+        teamId,
+        datasetId,
+        collectionId,
+        dataId,
+        fullTextToken: await getDatasetDataTextToken({ q, a })
+      }
+    },
+    upsert: true
+  }
+});
+
+export const upsertDatasetDataText = async ({
+  session,
+  ...props
+}: {
+  teamId: string;
+  datasetId: string;
+  collectionId: string;
+  dataId: string;
+  q: string;
+  a?: string;
+  session?: ClientSession;
+}) => {
+  const operation = await getDatasetDataTextUpsertOperation(props);
+
+  return MongoDatasetDataText.bulkWrite([operation], {
+    session,
+    ordered: true
+  });
+};
+
+export const rebuildDatasetFullTextIndex = async ({
+  teamId,
+  datasetId,
+  batchSize = 200
+}: {
+  teamId: string;
+  datasetId: string;
+  batchSize?: number;
+}) => {
+  let total = 0;
+  let lastId: string | undefined;
+
+  addLog.info('[Dataset FullText] Start rebuild', {
+    teamId,
+    datasetId,
+    batchSize
+  });
+
+  while (true) {
+    const dataList = await MongoDatasetData.find(
+      {
+        teamId,
+        datasetId,
+        ...(lastId
+          ? {
+              _id: {
+                $gt: new Types.ObjectId(lastId)
+              }
+            }
+          : {})
+      },
+      '_id teamId datasetId collectionId q a'
+    )
+      .sort({
+        _id: 1
+      })
+      .limit(batchSize)
+      .lean();
+
+    if (dataList.length === 0) {
+      break;
+    }
+
+    const operations = await Promise.all(
+      dataList.map((item) =>
+        getDatasetDataTextUpsertOperation({
+          teamId: String(item.teamId),
+          datasetId: String(item.datasetId),
+          collectionId: String(item.collectionId),
+          dataId: String(item._id),
+          q: item.q,
+          a: item.a
+        })
+      )
+    );
+
+    await MongoDatasetDataText.bulkWrite(operations, {
+      ordered: false
+    });
+
+    total += dataList.length;
+    lastId = String(dataList[dataList.length - 1]._id);
+  }
+
+  while (true) {
+    const orphanIds = await MongoDatasetDataText.aggregate<{ _id: string }>([
+      {
+        $match: {
+          teamId: new Types.ObjectId(teamId),
+          datasetId: new Types.ObjectId(datasetId)
+        }
+      },
+      {
+        $lookup: {
+          from: MongoDatasetData.collection.name,
+          localField: 'dataId',
+          foreignField: '_id',
+          as: 'data'
+        }
+      },
+      {
+        $match: {
+          data: {
+            $size: 0
+          }
+        }
+      },
+      {
+        $limit: batchSize
+      },
+      {
+        $project: {
+          _id: 1
+        }
+      }
+    ]);
+
+    if (orphanIds.length === 0) {
+      break;
+    }
+
+    await MongoDatasetDataText.deleteMany({
+      _id: {
+        $in: orphanIds.map((item) => item._id)
+      }
+    });
+  }
+
+  addLog.info('[Dataset FullText] Finish rebuild', {
+    teamId,
+    datasetId,
+    total
+  });
+
+  return {
+    total
+  };
+};
+
 /* insert data.
  * 1. create data id
  * 2. insert pg
@@ -218,39 +395,41 @@ export async function insertData2Dataset({
     dataId: insertIds[index]
   }));
 
-  const [{ _id }] = await MongoDatasetData.create(
-    [
-      {
-        teamId,
-        tmbId,
-        datasetId,
-        collectionId,
-        q,
-        a,
-        imageId,
-        imageDescMap,
-        chunkIndex,
-        indexes: results
-      }
-    ],
-    { session, ordered: true }
-  );
+  const createMongoData = async (session: ClientSession) => {
+    const [{ _id }] = await MongoDatasetData.create(
+      [
+        {
+          teamId,
+          tmbId,
+          datasetId,
+          collectionId,
+          q,
+          a,
+          imageId,
+          imageDescMap,
+          chunkIndex,
+          indexes: results
+        }
+      ],
+      { session, ordered: true }
+    );
 
-  // 3. Create mongo data text
-  await MongoDatasetDataText.create(
-    [
-      {
-        teamId,
-        datasetId,
-        collectionId,
-        dataId: _id,
-        fullTextToken: await jiebaSplit({ text: `${q}\n${a}`.trim() })
-      }
-    ],
-    { session, ordered: true }
-  );
+    await upsertDatasetDataText({
+      teamId: String(teamId),
+      datasetId: String(datasetId),
+      collectionId: String(collectionId),
+      dataId: String(_id),
+      q,
+      a,
+      session
+    });
 
-  // 只移除图片数据集的图片的 TTL
+    return _id;
+  };
+
+  const _id = session ? await createMongoData(session) : await mongoSessionRun(createMongoData);
+
+  // 闁告瑯浜炰簺闂傚嫨鍊曞ù姗€鎮ч崶銊︽闁硅鍣ｅ▔锕傛儍閸曨偅绂堥柣妤€娲ㄥ▓?TTL
   if (isS3ObjectKey(imageId, 'dataset')) {
     await removeS3TTL({ key: imageId, bucketName: 'private', session });
   }
@@ -352,7 +531,7 @@ export async function updateData2Dataset({
     .map((item) => item.index.dataId)
     .filter(Boolean) as string[];
 
-  // 4. Update mongo updateTime(便于脏数据检查器识别)
+  // 4. Update mongo updateTime(濞撴艾銇樼花顒勬嚇韫囨梹娈堕柟璇″枟椤ュ懘寮婚妷銉︾彜閻犲洤妫楅崺?
   const updateTime = mongoData.updateTime;
   mongoData.updateTime = new Date();
   await mongoData.save();
@@ -407,11 +586,15 @@ export async function updateData2Dataset({
     await mongoData.save({ session });
 
     // update mongo data text
-    await MongoDatasetDataText.updateOne(
-      { dataId: mongoData._id },
-      { fullTextToken: await jiebaSplit({ text: `${mongoData.q}\n${mongoData.a}`.trim() }) },
-      { session }
-    );
+    await upsertDatasetDataText({
+      teamId: String(mongoData.teamId),
+      datasetId: String(mongoData.datasetId),
+      collectionId: String(mongoData.collectionId),
+      dataId: String(mongoData._id),
+      q: mongoData.q,
+      a: mongoData.a,
+      session
+    });
 
     // Delete vector
     if (deleteVectorIdList.length > 0) {

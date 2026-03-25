@@ -33,6 +33,7 @@ import type { DatasetDataItemType } from '@fastgpt/global/core/dataset/type';
 import type { DatasetCollectionsListItemType } from '@/global/core/dataset/type';
 import type { getDatasetTrainingQueueResponse } from '@/pages/api/core/dataset/training/getDatasetTrainingQueue';
 import type { rebuildEmbeddingBody } from '@/pages/api/core/dataset/training/rebuildEmbedding';
+import type { rebuildFullTextBody } from '@/pages/api/core/dataset/training/rebuildFullText';
 import type {
   PostPreviewFilesChunksProps,
   PreviewChunksResponse
@@ -269,7 +270,7 @@ export const postInsertData2Dataset = (data: InsertOneDatasetDataProps) =>
 export const putDatasetDataById = (data: UpdateDatasetDataProps) =>
   PUT('/core/dataset/data/update', data);
 /**
- * 删除一条知识库数据
+ * 閸掔娀娅庢稉鈧弶锛勭叀鐠囧棗绨遍弫鐗堝祦
  */
 export const delOneDatasetDataById = (id: string) =>
   DELETE<string>(`/core/dataset/data/delete`, { id });
@@ -281,6 +282,8 @@ export const getQuoteData = (data: GetQuoteDataProps) =>
 /* ================ training ==================== */
 export const postRebuildEmbedding = (data: rebuildEmbeddingBody) =>
   POST(`/core/dataset/training/rebuildEmbedding`, data);
+export const postRebuildFullText = (data: rebuildFullTextBody) =>
+  POST(`/core/dataset/training/rebuildFullText`, data);
 
 export const getDatasetTrainingQueue = (datasetId: string) =>
   GET<getDatasetTrainingQueueResponse>(`/core/dataset/training/getDatasetTrainingQueue`, {

@@ -19,19 +19,19 @@ const updateData = async () => {
       const time = Date.now();
       const data = await MongoDatasetData.find({
         initJieba: { $exists: false },
-        updateTime: { $lte: time } // 只需要取旧的数据
+        updateTime: { $lte: time } // 鍙渶瑕佸彇鏃х殑鏁版嵁
       })
         .limit(1000)
         .lean();
       if (data.length === 0) {
-        logger.info('更新分词完成');
+        logger.info('鏇存柊鍒嗚瘝瀹屾垚');
         break;
       }
 
       const dataTextOps: AnyBulkWriteOperation<DatasetDataTextSchemaType>[] = [];
       const datasetDataIds: string[] = [];
 
-      // 先进行分词处理
+      // 鍏堣繘琛屽垎璇嶅鐞?
       for await (const item of data) {
         const text = `${item.q} ${item.a}`.trim();
         try {
@@ -39,12 +39,21 @@ const updateData = async () => {
           dataTextOps.push({
             updateOne: {
               filter: { dataId: item._id },
-              update: { $set: { fullTextToken: tokens } }
+              update: {
+                $set: {
+                  teamId: item.teamId,
+                  datasetId: item.datasetId,
+                  collectionId: item.collectionId,
+                  dataId: item._id,
+                  fullTextToken: tokens
+                }
+              },
+              upsert: true
             }
           });
           datasetDataIds.push(item._id);
         } catch (error) {
-          logger.error(`分词处理错误: ${item._id}`, { error });
+          logger.error(`鍒嗚瘝澶勭悊閿欒: ${item._id}`, { error });
         }
       }
 
@@ -64,9 +73,9 @@ const updateData = async () => {
       });
 
       success += dataTextOps.length;
-      logger.info(`成功 ${success}`);
+      logger.info(`鎴愬姛 ${success}`);
     } catch (error) {
-      logger.error('更新所有旧的 jieba 分词失败', { error });
+      logger.error('鏇存柊鎵€鏈夋棫鐨?jieba 鍒嗚瘝澶辫触', { error });
       await delay(1000);
     }
   }
@@ -75,7 +84,7 @@ const updateData = async () => {
 async function handler(req: NextApiRequest, _res: NextApiResponse) {
   await authCert({ req, authRoot: true });
 
-  logger.info('更新所有旧的 jieba 分词');
+  logger.info('鏇存柊鎵€鏈夋棫鐨?jieba 鍒嗚瘝');
   updateData();
   return { success: true };
 }

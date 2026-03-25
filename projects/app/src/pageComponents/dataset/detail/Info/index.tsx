@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Flex, Switch, Input } from '@chakra-ui/react';
+import { Box, Button, Flex, Switch, Input } from '@chakra-ui/react';
 import { useConfirm } from '@fastgpt/web/hooks/useConfirm';
 import { useForm } from 'react-hook-form';
 import type { DatasetItemType } from '@fastgpt/global/core/dataset/type';
@@ -8,7 +8,7 @@ import { useTranslation } from 'next-i18next';
 import { useSystemStore } from '@/web/common/system/useSystemStore';
 import { useRequest } from '@fastgpt/web/hooks/useRequest';
 import AIModelSelector from '@/components/Select/AIModelSelector';
-import { postRebuildEmbedding } from '@/web/core/dataset/api';
+import { postRebuildEmbedding, postRebuildFullText } from '@/web/core/dataset/api';
 import type { EmbeddingModelItemType } from '@fastgpt/global/core/ai/model.schema';
 import { useContextSelector } from 'use-context-selector';
 import { DatasetPageContext } from '@/web/core/dataset/context/datasetPageContext';
@@ -61,6 +61,14 @@ const Info = ({ datasetId }: { datasetId: string }) => {
     content: t('dataset:confirm_to_rebuild_embedding_tip'),
     type: 'delete'
   });
+  const {
+    openConfirm: onOpenConfirmRebuildFullText,
+    ConfirmModal: ConfirmRebuildFullTextModal
+  } = useConfirm({
+    title: t('common:action_confirm'),
+    content: t('dataset:confirm_to_rebuild_full_text_tip'),
+    type: 'delete'
+  });
   const { openConfirm: onOpenConfirmSyncSchedule, ConfirmModal: ConfirmSyncScheduleModal } =
     useConfirm({
       title: t('common:action_confirm')
@@ -94,6 +102,17 @@ const Info = ({ datasetId }: { datasetId: string }) => {
         loadDatasetDetail(datasetId);
       },
       successToast: t('dataset:rebuild_embedding_start_tip'),
+      errorToast: t('common:update_failed')
+    }
+  );
+  const { runAsync: onRebuildFullText, loading: isRebuildingFullText } = useRequest(
+    () => {
+      return postRebuildFullText({
+        datasetId
+      });
+    },
+    {
+      successToast: t('dataset:rebuild_full_text_start_tip'),
       errorToast: t('common:update_failed')
     }
   );
@@ -204,6 +223,24 @@ const Info = ({ datasetId }: { datasetId: string }) => {
               }}
             />
           </Box>
+          <Flex pt={3} alignItems={'center'} justifyContent={'space-between'} gap={3}>
+            <Box fontSize={'xs'} color={'myGray.500'}>
+              {t('dataset:rebuild_full_text_index_tip')}
+            </Box>
+            <Button
+              size={'sm'}
+              variant={'whiteBase'}
+              flexShrink={0}
+              isLoading={isRebuildingFullText}
+              onClick={() =>
+                onOpenConfirmRebuildFullText({
+                  onConfirm: onRebuildFullText
+                })()
+              }
+            >
+              {t('dataset:rebuild_full_text_index')}
+            </Button>
+          </Flex>
         </Box>
 
         <Box pt={5}>
@@ -416,6 +453,7 @@ const Info = ({ datasetId }: { datasetId: string }) => {
       )}
 
       <ConfirmRebuildModal countDown={10} />
+      <ConfirmRebuildFullTextModal countDown={10} />
       <ConfirmSyncScheduleModal />
       {editedDataset && (
         <EditResourceModal
